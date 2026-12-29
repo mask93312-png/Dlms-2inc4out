@@ -1,0 +1,108 @@
+<!DOCTYPE html><html lang="id"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DLMS 2IN 6OUT</title>
+<style>
+*{box-sizing:border-box;font-family:Arial}
+body{margin:0;background:#111;color:#eee}
+header{background:#1c1c1c;padding:14px;position:sticky;top:0}
+h1{font-size:19px;margin:0 0 10px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+input[type=text]{flex:1;padding:10px;border-radius:8px;border:1px solid #444;background:#222;color:#fff}
+button{padding:10px 14px;border:0;border-radius:8px;background:#f39c12;font-weight:bold}
+button.s{background:#333;color:#eee}button.on{background:#2ecc71}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:10px}
+.tabs button{background:#2a2a2a;color:#eee;white-space:nowrap}
+.tabs button.on{background:#f39c12;color:#111}
+main{padding:0 12px 30px}
+.card{background:#1d1d1d;border-radius:12px;padding:14px;margin-bottom:12px}
+.card h2{font-size:15px;color:#f39c12;margin:0 0 10px}
+.ctl{margin:12px 0}.ctl label{display:flex;justify-content:space-between;font-size:13px}
+.ctl output{color:#2ecc71;font-weight:bold}
+input[type=range]{width:100%;accent-color:#f39c12;height:28px}
+.eq{display:grid;grid-template-columns:repeat(5,1fr);text-align:center}
+.eq input{writing-mode:vertical-lr;direction:rtl;height:140px;width:28px}
+.eq b{color:#2ecc71;font-size:12px}.eq span{font-size:11px}
+#status{color:#aaa;font-size:13px}
+</style></head><body>
+<header><h1>DLMS 2IN 6OUT</h1>
+<div class="row">
+<input type="text" id="ip" placeholder="IP ESP32">
+<button onclick="connect()">Konek</button>
+<button class="s" id="demoBtn" onclick="toggleDemo()">Demo: ON</button>
+</div><p id="status">Mode demo</p></header>
+<nav class="tabs" id="tabs"></nav>
+<main>
+<section class="card"><h2 id="title"></h2>
+<div class="row">
+<button id="muteBtn" onclick="toggleMute()">Mute</button>
+<button class="s" id="invBtn" onclick="toggleInv()">Polarity: Normal</button>
+</div>
+<div class="ctl"><label>Gain <output id="gainVal"></output></label>
+<input type="range" id="gain" min="-24" max="12" step="0.5" oninput="upd('gainDb',this.value)"></div>
+<div class="ctl"><label>Delay <output id="delayVal"></output></label>
+<input type="range" id="delay" min="0" max="20" step="0.1" oninput="upd('delayMs',this.value)"></div>
+<div class="ctl"><label>HPF <output id="hpfVal"></output></label>
+<input type="range" id="hpf" min="20" max="5000" oninput="upd('hpfFreq',this.value)"></div>
+<div class="ctl"><label>LPF <output id="lpfVal"></output></label>
+<input type="range" id="lpf" min="50" max="18000" oninput="upd('lpfFreq',this.value)"></div>
+<div class="ctl"><label>Limiter <output id="limVal"></output></label>
+<input type="range" id="limiter" min="-24" max="0" step="0.5" oninput="upd('limiterDb',this.value)"></div>
+</section>
+<section class="card"><h2>Equalizer 5 Band</h2><div class="eq" id="eq"></div></section>
+<section class="card"><h2>Preset</h2><div class="row">
+<button onclick="preset('3way')">3-Way</button>
+<button class="s" onclick="preset('2way')">2-Way + Sub</button>
+<button class="s" onclick="preset('flat')">Flat</button>
+</div></section></main>
+<script>
+const names=["Low L","Low R","Mid L","Mid R","High L","High R"];
+const freqs=["60","250","1K","4K","12K"];
+let demo=true,cur=0,timer=null;
+let outs=names.map((n,i)=>({gainDb:i>3?-6:0,mute:false,invert:false,delayMs:0,
+hpfFreq:i<2?20:(i<4?120:2500),lpfFreq:i<2?120:(i<4?2500:18000),
+limiterDb:-1,eq:[0,0,0,0,0]}));
+names.forEach((n,i)=>{let b=document.createElement('button');
+b.textContent='OUT'+(i+1)+' '+n;b.onclick=()=>{cur=i;render()};
+tabs.appendChild(b)});
+freqs.forEach((f,i)=>{eq.innerHTML+='<div><b id="eqVal'+i+'"></b><br>'+
+'<input type="range" id="eq'+i+'" min="-15" max="15" step="0.5" '+
+'oninput="updEq('+i+',this.value)"><br><span>'+f+' Hz</span></div>'});
+function render(){[...tabs.children].forEach((b,i)=>b.classList.toggle('on',i==cur));
+let o=outs[cur];title.textContent='OUT'+(cur+1)+' - '+names[cur];
+gain.value=o.gainDb;delay.value=o.delayMs;hpf.value=o.hpfFreq;
+lpf.value=o.lpfFreq;limiter.value=o.limiterDb;
+gainVal.textContent=o.gainDb+' dB';delayVal.textContent=o.delayMs+' ms';
+hpfVal.textContent=o.hpfFreq+' Hz';lpfVal.textContent=o.lpfFreq+' Hz';
+limVal.textContent=o.limiterDb+' dB';
+muteBtn.classList.toggle('on',o.mute);
+muteBtn.textContent=o.mute?'Muted':'Mute';
+invBtn.textContent='Polarity: '+(o.invert?'Invert':'Normal');
+o.eq.forEach((v,i)=>{document.getElementById('eq'+i).value=v;
+document.getElementById('eqVal'+i).textContent=v+' dB'})}
+function send(){if(demo)return;clearTimeout(timer);
+timer=setTimeout(async()=>{try{
+await fetch('http://'+ip.value+'/api/out/'+cur,{method:'POST',
+headers:{'Content-Type':'application/json'},body:JSON.stringify(outs[cur])});
+status.textContent='Terkirim nang ESP32 '+ip.value;
+}catch(e){status.textContent='Gagal konek ESP32'}},50)}
+function upd(k,v){outs[cur][k]=parseFloat(v);render();send()}
+function updEq(i,v){outs[cur].eq[i]=parseFloat(v);render();send()}
+function toggleMute(){outs[cur].mute=!outs[cur].mute;render();send()}
+function toggleInv(){outs[cur].invert=!outs[cur].invert;render();send()}
+function preset(n){if(n=='flat')outs.forEach(o=>{o.eq=[0,0,0,0,0];o.gainDb=0});
+if(n=='3way')outs.forEach((o,i)=>{o.hpfFreq=i<2?20:(i<4?120:2500);
+o.lpfFreq=i<2?120:(i<4?2500:18000)});
+if(n=='2way')outs.forEach((o,i)=>{o.hpfFreq=i<2?30:100;
+o.lpfFreq=i<2?100:18000});render();send()}
+async function connect(){demo=false;demoBtn.textContent='Demo: OFF';
+localStorage.setItem('dlms_ip',ip.value);
+try{let d=await(await fetch('http://'+ip.value+'/api/params')).json();
+if(d.out)outs=d.out;status.textContent='Konek ESP32 '+ip.value;render();
+}catch(e){status.textContent='Ora iso konek, cek IP'}}
+function toggleDemo(){demo=!demo;
+demoBtn.textContent='Demo: '+(demo?'ON':'OFF');
+status.textContent=demo?'Mode demo':'Mode ESP32'}
+ip.value=localStorage.getItem('dlms_ip')||'192.168.4.1';
+render();
+</script></body></html>
